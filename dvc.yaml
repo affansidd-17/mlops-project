@@ -1,0 +1,20 @@
+stages:
+  ingest:
+    cmd: python -m src.core ingest
+    deps: [src/core.py]
+    params: [seed, rows]
+    outs:
+      - data/raw/customer_churn.csv:
+          persist: true
+  preprocess:
+    cmd: python -m src.core preprocess
+    deps: [src/core.py, data/raw/customer_churn.csv]
+    params: [seed, test_size]
+    outs: [data/processed/reference.csv, data/processed/test.csv]
+  train:
+    cmd: python -m src.core train
+    deps: [src/core.py, data/processed/reference.csv, data/processed/test.csv]
+    params: [seed, model, gate]
+    metrics:
+      - reports/metrics.json:
+          cache: false

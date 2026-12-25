@@ -1,0 +1,72 @@
+schema: '2.0'
+stages:
+  ingest:
+    cmd: python -m src.core ingest
+    deps:
+    - path: src/core.py
+      hash: md5
+      md5: 79d8e433f3347947d9905ed32ef2c68c
+      size: 7640
+    params:
+      params.yaml:
+        rows: 5000
+        seed: 42
+    outs:
+    - path: data/raw/customer_churn.csv
+      hash: md5
+      md5: 7ca435d58a858e6dfade2a50562a0aea
+      size: 84851
+  preprocess:
+    cmd: python -m src.core preprocess
+    deps:
+    - path: data/raw/customer_churn.csv
+      hash: md5
+      md5: 7ca435d58a858e6dfade2a50562a0aea
+      size: 84851
+    - path: src/core.py
+      hash: md5
+      md5: 79d8e433f3347947d9905ed32ef2c68c
+      size: 7640
+    params:
+      params.yaml:
+        seed: 42
+        test_size: 0.2
+    outs:
+    - path: data/processed/reference.csv
+      hash: md5
+      md5: 89008d88e317068b6b803f2c131b3a31
+      size: 91884
+    - path: data/processed/test.csv
+      hash: md5
+      md5: b5e49f3c859ba939a7f09733e1ba20b4
+      size: 23022
+  train:
+    cmd: python -m src.core train
+    deps:
+    - path: data/processed/reference.csv
+      hash: md5
+      md5: 89008d88e317068b6b803f2c131b3a31
+      size: 91884
+    - path: data/processed/test.csv
+      hash: md5
+      md5: b5e49f3c859ba939a7f09733e1ba20b4
+      size: 23022
+    - path: src/core.py
+      hash: md5
+      md5: 79d8e433f3347947d9905ed32ef2c68c
+      size: 7640
+    params:
+      params.yaml:
+        gate:
+          f1: 0.8
+          recall: 0.75
+          max_regression: 0.01
+        model:
+          n_estimators: 200
+          max_depth: 12
+        seed: 42
+    outs:
+    - path: reports/metrics.json
+      hash: md5
+      md5: 2ec861c34a456bc078848fdd6cfaf15f
+      size: 253

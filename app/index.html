@@ -1,0 +1,54 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Churn Control Panel</title>
+<style>
+body{font:15px system-ui;margin:0 auto;max-width:900px;padding:16px;background:#f5f6f8;color:#18202b}
+section{background:#fff;border:1px solid #dde1e7;border-radius:10px;padding:14px;margin:12px 0;overflow-x:auto}
+h2{font-size:16px;margin:0 0 10px}label{display:inline-block;margin:0 8px 8px 0}input{width:100px;padding:5px;display:block}
+button{padding:7px 12px;border:0;border-radius:6px;background:#2457d6;color:#fff;cursor:pointer;margin:2px}
+td,th{padding:4px 10px;text-align:left}.bad{color:#b3261e}.ok{color:#1b7f3b}
+</style>
+<h1>Churn Control Panel</h1>
+<p>Serving: <b id="ver">none</b> &nbsp; <label style="display:inline">Admin token (if set) <input id="tok" type="password" style="display:inline"></label></p>
+<p id="msg" role="status"></p>
+<section><h2>1. Train and evaluate</h2>
+<label>Trees <input id="n_estimators" type="number" value="200"></label><label>Max depth <input id="max_depth" type="number" value="12"></label>
+<button onclick="train()">Train</button><div id="train"></div></section>
+<section><h2>2. Registry: promote or roll back</h2><table id="reg"></table><button onclick="rollback()">Roll back</button></section>
+<section><h2>3. Predict</h2>
+<label>Age <input id="age" type="number" value="35"></label><label>Tenure (months) <input id="tenure_months" type="number" value="6"></label>
+<label>Monthly charges <input id="monthly_charges" type="number" value="95"></label><label>Support calls <input id="support_calls" type="number" value="4"></label>
+<button onclick="predict()">Predict</button><div id="pred"></div></section>
+<section><h2>4. Monitor</h2>
+<button onclick="sim(false)">Send normal traffic</button><button onclick="sim(true)">Send shifted traffic</button>
+<button onclick="drift()">Check drift</button><button onclick="perf()">Check performance</button><div id="mon"></div></section>
+<script>
+const $=id=>document.getElementById(id), num=id=>Number($(id).value), f3=x=>x==null?'-':x.toFixed(3);
+async function api(path,body){
+  const r=await fetch(path,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json','X-Admin-Token':$('tok').value},body:body===undefined?undefined:JSON.stringify(body)});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(typeof d.detail==='string'?d.detail:'Request failed: check the input values');
+  return d;
+}
+async function run(fn){$('msg').textContent='Working...';$('msg').className='';try{await fn();$('msg').textContent=''}catch(e){$('msg').textContent=e.message;$('msg').className='bad'}}
+async function refresh(){
+  const [m,v]=await Promise.all([api('/model'),api('/versions')]);
+  $('ver').textContent=m.version?'version '+m.version:'none';
+  $('reg').innerHTML='<tr><th>Version<th>F1<th>Recall<th>Trees / depth<th>Alias<th></tr>'+v.map(x=>`<tr><td>${x.version}<td>${f3(x.f1)}<td>${f3(x.recall)}<td>${Number(x.params.n_estimators)} / ${Number(x.params.max_depth)}<td>${x.aliases.join(', ')}<td><button onclick="promote(${x.version})">Promote</button></tr>`).join('');
+}
+const train=()=>run(async()=>{const d=await api('/train',{n_estimators:num('n_estimators'),max_depth:num('max_depth')});
+  $('train').innerHTML=`<p class="${d.passed?'ok':'bad'}">${d.passed?'Passed the gate: registered version '+Number(d.version)+'. Promote it below.':'Failed the gate: not registered.'}</p><p>F1 ${f3(d.metrics.f1)}, recall ${f3(d.metrics.recall)}, precision ${f3(d.metrics.precision)}</p><p id="why"></p>`;
+  $('why').textContent=d.reasons.join('; ');await refresh()});
+const promote=v=>run(async()=>{await api('/promote',{version:v});await refresh()});
+const rollback=()=>run(async()=>{await api('/rollback',{});await refresh()});
+const predict=()=>run(async()=>{const d=await api('/predict',Object.fromEntries(['age','tenure_months','monthly_charges','support_calls'].map(k=>[k,num(k)])));
+  $('pred').innerHTML=`<p><b>${d.prediction?'Likely to churn':'Likely to stay'}</b> (churn score ${(d.probability*100).toFixed(1)}%)</p>What actually happened? <button onclick="label('${d.id}',1)">Churned</button><button onclick="label('${d.id}',0)">Stayed</button>`});
+const label=(id,churn)=>run(async()=>{await api('/feedback',{id,churn});$('pred').innerHTML+='<p class="ok">Label saved</p>'});
+const sim=shifted=>run(async()=>{const d=await api('/simulate',{n:200,shifted});$('mon').textContent=`Sent ${d.sent} ${shifted?'shifted':'normal'} requests`});
+const drift=()=>run(async()=>{const d=await api('/drift',{});
+  $('mon').innerHTML=`<p class="${d.alert?'bad':'ok'}">${d.alert?'Drift alert':'No drift alert'}: ${(d.share*100).toFixed(0)}% of features drifted over ${d.rows} rows</p><table>${Object.entries(d.columns).map(([k,c])=>`<tr><td>${k}<td>${f3(c.score)}<td class="${c.drifted?'bad':'ok'}">${c.drifted?'drifted':'stable'}</tr>`).join('')}</table><button id="rep">Download full report</button>`;
+  $('rep').onclick=()=>run(async()=>{const r=await fetch('/reports/'+d.report,{headers:{'X-Admin-Token':$('tok').value}});if(!r.ok)throw new Error('Could not fetch report');
+    const a=document.createElement('a');a.href=URL.createObjectURL(await r.blob());a.download=d.report;a.click()})});
+const perf=()=>run(async()=>{const d=await api('/performance');
+  $('mon').innerHTML=d.labelled?`<p class="${d.alert?'bad':'ok'}">${d.labelled} labelled: F1 ${f3(d.f1)}, recall ${f3(d.recall)}, precision ${f3(d.precision)}${d.alert?' (below threshold: consider retraining)':''}</p>`:'No labels yet for this model version'});
+run(refresh);
+</script></html>
